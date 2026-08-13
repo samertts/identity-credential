@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
@@ -74,17 +75,17 @@ class SignedIdentityClaimBundle:
     ) -> bool:
         key = serialization.load_pem_public_key(public_key_pem)
         if not isinstance(key, Ed25519PublicKey):
-            raise ValueError("identity bundle requires an Ed25519 public key")
+            raise TypeError("identity bundle requires an Ed25519 public key")
         try:
             key.verify(
                 base64.urlsafe_b64decode(self.signature.encode("ascii")),
                 self._canonical_document(self.unsigned_dict()),
             )
-        except Exception:
+        except (InvalidSignature, TypeError, ValueError):
             return False
 
         if max_age_seconds is not None:
-            issued_at = datetime.fromisoformat(self.issued_at.replace("Z", "+00:00"))
+            issued_at = datetime.fromisoformat(self.issued_at)
             if issued_at.tzinfo is None or max_age_seconds < 0:
                 return False
             reference_time = (now or datetime.now(UTC)).astimezone(UTC)
@@ -138,6 +139,6 @@ def build_signed_identity_bundle(
     }
     private_key = serialization.load_pem_private_key(private_key_pem, password=None)
     if not isinstance(private_key, Ed25519PrivateKey):
-        raise ValueError("identity bundle requires an Ed25519 private key")
+        raise TypeError("identity bundle requires an Ed25519 private key")
     signature = base64.urlsafe_b64encode(private_key.sign(SignedIdentityClaimBundle._canonical_document(data))).decode("ascii")
     return SignedIdentityClaimBundle(signature=signature, **data)
