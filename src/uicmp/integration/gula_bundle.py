@@ -10,12 +10,15 @@ import base64
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,7 +65,13 @@ class SignedIdentityClaimBundle:
         data["signature"] = self.signature
         return data
 
-    def verify(self, public_key_pem: bytes) -> bool:
+    def verify(
+        self,
+        public_key_pem: bytes,
+        *,
+        max_age_seconds: int | None = None,
+        now: datetime | None = None,
+    ) -> bool:
         key = serialization.load_pem_public_key(public_key_pem)
         if not isinstance(key, Ed25519PublicKey):
             raise ValueError("identity bundle requires an Ed25519 public key")
@@ -73,6 +82,16 @@ class SignedIdentityClaimBundle:
             )
         except Exception:
             return False
+
+        if max_age_seconds is not None:
+            issued_at = datetime.fromisoformat(self.issued_at.replace("Z", "+00:00"))
+            if issued_at.tzinfo is None or max_age_seconds < 0:
+                return False
+            reference_time = (now or datetime.now(UTC)).astimezone(UTC)
+            if issued_at > reference_time + timedelta(minutes=5):
+                return False
+            if issued_at < reference_time - timedelta(seconds=max_age_seconds):
+                return False
         return True
 
 
@@ -97,7 +116,7 @@ def build_signed_identity_bundle(
     if not key_id.strip():
         raise ValueError("key_id is required")
 
-    timestamp = (issued_at or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    timestamp = (issued_at or datetime.now(UTC)).astimezone(UTC)
     if timestamp.tzinfo is None:
         raise ValueError("issued_at must be timezone-aware")
     stable = "|".join((tenant_id, str(subject_id), str(credential_id), str(credential_version), credential_state))
