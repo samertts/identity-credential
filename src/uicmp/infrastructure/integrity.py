@@ -82,10 +82,16 @@ def audit_event_hash(
         payload = json.loads(payload_json)
     except json.JSONDecodeError as exc:
         raise ValueError("payload_json must contain valid JSON") from exc
+    normalized_timestamp: datetime | str = occurred_at
+    if isinstance(occurred_at, str):
+        try:
+            normalized_timestamp = datetime.fromisoformat(occurred_at.replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError("occurred_at must be an ISO-compatible datetime")
     material = {
         "previous_hash": previous_hash,
         "event_id": event_id,
-        "occurred_at": occurred_at,
+        "occurred_at": normalized_timestamp,
         "actor_id": actor_id,
         "event_type": event_type,
         "payload": payload,
