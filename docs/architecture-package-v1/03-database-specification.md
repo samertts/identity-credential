@@ -95,6 +95,8 @@ Unique constraint: `(organization_id, code)`.
 - `status`
 - common columns
 
+Unique constraint/index: `(organization_id, employee_number)` when `employee_number` is not null.
+
 Indexes:
 
 - `idx_memberships_person_status`
