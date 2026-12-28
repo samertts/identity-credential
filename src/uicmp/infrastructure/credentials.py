@@ -66,6 +66,17 @@ def issue_credential(
         select(Credential.id).where(Credential.card_number == normalized_number)
     ).first():
         raise ValueError("card_number has already been assigned")
+    if session.execute(
+        select(Credential.id).where(
+            Credential.entity_id == entity_id,
+            Credential.credential_type_id == credential_type_id,
+            Credential.state == "active",
+        )
+    ).first():
+        raise ValueError("An active credential of this type already exists for this person")
+    for asset_name, digest in (asset_hashes or {}).items():
+        if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest.lower()):
+            raise ValueError(f"asset hash for {asset_name!r} must be a SHA-256 hex digest")
 
     resolved_id = credential_id or str(uuid4())
     if session.get(Credential, resolved_id) is not None:
@@ -144,6 +155,7 @@ def transition_credential(
     credential_id: str,
     target_state: str,
     reason: str,
+    replacement_credential_id: str | None = None,
 ) -> Credential:
     """Apply a controlled lifecycle transition; preserve card number and versions."""
     normalized_reason = reason.strip()
@@ -160,6 +172,25 @@ def transition_credential(
     allowed = ALLOWED_TRANSITIONS.get(credential.state, set())
     if target_state not in allowed:
         raise ValueError(f"Credential cannot transition from {credential.state} to {target_state}")
+    if target_state == "expired" and (
+        credential.expiry_date is None or credential.expiry_date > datetime.now(timezone.utc).date()
+    ):
+        raise ValueError("Credential cannot be marked expired before its expiry date")
+    if target_state == "replaced":
+        if not replacement_credential_id:
+            raise ValueError("replacement_credential_id is required for a replaced credential")
+        replacement = session.get(Credential, replacement_credential_id)
+        if (
+            replacement is None
+            or replacement.id == credential.id
+            or replacement.entity_id != credential.entity_id
+            or replacement.credential_type_id != credential.credential_type_id
+            or replacement.state != "active"
+            or replacement.card_number == credential.card_number
+        ):
+            raise ValueError("A distinct active replacement credential for the same person and type is required")
+    elif replacement_credential_id is not None:
+        raise ValueError("replacement_credential_id is only valid for the replaced state")
     old_state = credential.state
     credential.state = target_state
     append_audit_event(
@@ -172,6 +203,7 @@ def transition_credential(
             "to_state": target_state,
             "reason": normalized_reason,
             "card_number": credential.card_number,
+            "replacement_credential_id": replacement_credential_id,
         },
     )
     return credential
