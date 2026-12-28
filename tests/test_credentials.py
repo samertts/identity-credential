@@ -99,6 +99,12 @@ def test_issue_rejects_duplicate_card_number_and_reserved_snapshot_override():
                 issue_date=date(2026, 12, 28), expiry_date=date(2028, 12, 28),
                 data_snapshot={"display_name": "Forged Name"},
             )
+        with pytest.raises(ValueError, match="active credential"):
+            issue_credential(
+                session, actor_id="issuer", entity_id="person", credential_type_id="type",
+                template_version_id="template-v1", card_number="BAB-000003",
+                issue_date=date(2026, 12, 28), expiry_date=date(2028, 12, 28),
+            )
     engine.dispose()
 
 
@@ -141,7 +147,7 @@ def test_lifecycle_transitions_are_restricted_and_audited():
         assert session.execute(text(
             "SELECT COUNT(*) FROM audit_events WHERE event_type='credential.lifecycle.changed'"
         )).scalar_one() == 2
-        assert session.execute(text("SELECT COUNT(*) FROM credential_versions")).scalar_one() == 1
+        assert session.execute(text("SELECT COUNT(*) FROM credential_versions")).scalar_one() == 2
     engine.dispose()
 
 
