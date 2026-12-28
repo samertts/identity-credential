@@ -1,47 +1,36 @@
-"""SQLite persistence foundation with durable append-only audit/event records."""
-
+"""SQLite persistence foundation and V2 credential/printing schema."""
 from __future__ import annotations
-
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
-
-from sqlalchemy import DateTime, Integer, String, Text, create_engine, event, text
-from sqlalchemy.engine import Engine
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, create_engine, event, inspect, select, text
+from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-
-SCHEMA_VERSION = 1
-
+SCHEMA_VERSION = 2
 
 class Base(DeclarativeBase):
     """Base for infrastructure persistence models."""
 
-
 class SchemaVersion(Base):
     __tablename__ = "schema_version"
-
     version: Mapped[int] = mapped_column(Integer, primary_key=True)
     applied_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
-
 class AuditEvent(Base):
     __tablename__ = "audit_events"
-
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     actor_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     event_type: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     payload_json: Mapped[str] = mapped_column(Text, nullable=False)
-    previous_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    previous_hash: Mapped[str | None] = mapped_column(String(64))
     event_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
-
 
 class LocalEvent(Base):
     __tablename__ = "local_events"
-
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     aggregate_type: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
@@ -50,6 +39,122 @@ class LocalEvent(Base):
     payload_json: Mapped[str] = mapped_column(Text, nullable=False)
     idempotency_key: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
 
+class Entity(Base):
+    __tablename__ = "entities"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(240), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
+
+class CredentialType(Base):
+    __tablename__ = "credential_types"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    code: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    validity_policy_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+
+class Template(Base):
+    __tablename__ = "templates"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    category: Mapped[str] = mapped_column(String(80), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="draft")
+
+class TemplateVersion(Base):
+    __tablename__ = "template_versions"
+    __table_args__ = (UniqueConstraint("template_id", "version_number"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    template_id: Mapped[str] = mapped_column(ForeignKey("templates.id"), nullable=False)
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    layout_json: Mapped[str] = mapped_column(Text, nullable=False)
+    certification_status: Mapped[str] = mapped_column(String(30), nullable=False, default="draft")
+    certification_hash: Mapped[str | None] = mapped_column(String(64))
+
+class Credential(Base):
+    __tablename__ = "credentials"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id"), nullable=False)
+    credential_type_id: Mapped[str] = mapped_column(ForeignKey("credential_types.id"), nullable=False)
+    state: Mapped[str] = mapped_column(String(30), nullable=False, default="draft")
+    current_version_id: Mapped[str | None] = mapped_column(String(36))
+    card_number: Mapped[str | None] = mapped_column(String(80), unique=True)
+    issue_date: Mapped[date | None] = mapped_column(Date)
+    expiry_date: Mapped[date | None] = mapped_column(Date)
+
+class CredentialVersion(Base):
+    """Immutable issuance snapshot; never reconstruct history from mutable parent fields."""
+    __tablename__ = "credential_versions"
+    __table_args__ = (UniqueConstraint("credential_id", "version_number"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    credential_id: Mapped[str] = mapped_column(ForeignKey("credentials.id"), nullable=False)
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    template_version_id: Mapped[str] = mapped_column(ForeignKey("template_versions.id"), nullable=False)
+    card_number_snapshot: Mapped[str] = mapped_column(String(80), nullable=False)
+    issue_date_snapshot: Mapped[date] = mapped_column(Date, nullable=False)
+    expiry_date_snapshot: Mapped[date] = mapped_column(Date, nullable=False)
+    data_snapshot_json: Mapped[str] = mapped_column(Text, nullable=False)
+    asset_hashes_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    render_metadata_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    snapshot_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    generated_by: Mapped[str] = mapped_column(String(36), nullable=False)
+
+class PrinterProfile(Base):
+    """Versioned printer configuration. Changes create a new profile version."""
+    __tablename__ = "printer_profiles"
+    __table_args__ = (UniqueConstraint("profile_key", "version"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    profile_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    printer_name: Mapped[str] = mapped_column(String(240), nullable=False)
+    media_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    dpi: Mapped[int] = mapped_column(Integer, nullable=False)
+    orientation: Mapped[str] = mapped_column(String(20), nullable=False)
+    duplex: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    color_mode: Mapped[str] = mapped_column(String(30), nullable=False)
+    calibration_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    username: Mapped[str] = mapped_column(String(100), nullable=False, unique=True)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
+
+class Role(Base):
+    __tablename__ = "roles"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    code: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+
+class Permission(Base):
+    __tablename__ = "permissions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    code: Mapped[str] = mapped_column(String(160), nullable=False, unique=True)
+    description: Mapped[str] = mapped_column(String(240), nullable=False, default="")
+
+class UserRole(Base):
+    __tablename__ = "user_roles"
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    role_id: Mapped[str] = mapped_column(ForeignKey("roles.id"), primary_key=True)
+
+class RolePermission(Base):
+    __tablename__ = "role_permissions"
+    role_id: Mapped[str] = mapped_column(ForeignKey("roles.id"), primary_key=True)
+    permission_id: Mapped[str] = mapped_column(ForeignKey("permissions.id"), primary_key=True)
+
+class PrintJob(Base):
+    __tablename__ = "print_jobs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    credential_version_id: Mapped[str | None] = mapped_column(ForeignKey("credential_versions.id"))
+    printer_profile_id: Mapped[str] = mapped_column(ForeignKey("printer_profiles.id"), nullable=False)
+    job_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
+    requested_by: Mapped[str] = mapped_column(ForeignKey("users.id"), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failure_reason: Mapped[str | None] = mapped_column(Text)
 
 def build_engine(database_path: Path | str, *, busy_timeout_ms: int = 5000) -> Engine:
     """Create a local SQLite engine with FK enforcement and WAL durability."""
@@ -57,18 +162,11 @@ def build_engine(database_path: Path | str, *, busy_timeout_ms: int = 5000) -> E
         raise ValueError("busy_timeout_ms must be between 100 and 60000")
     raw_path = str(database_path)
     if raw_path == ":memory:":
-        engine = create_engine(
-            "sqlite+pysqlite://", connect_args={"check_same_thread": False},
-            poolclass=StaticPool,
-        )
+        engine = create_engine("sqlite+pysqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     else:
         path = Path(database_path).expanduser().resolve()
         path.parent.mkdir(parents=True, exist_ok=True)
-        engine = create_engine(
-            f"sqlite+pysqlite:///{path.as_posix()}",
-            connect_args={"check_same_thread": False, "timeout": busy_timeout_ms / 1000},
-        )
-
+        engine = create_engine(f"sqlite+pysqlite:///{path.as_posix()}", connect_args={"check_same_thread": False, "timeout": busy_timeout_ms / 1000})
     @event.listens_for(engine, "connect")
     def _configure_sqlite(dbapi_connection: Any, _connection_record: Any) -> None:
         cursor = dbapi_connection.cursor()
@@ -78,39 +176,40 @@ def build_engine(database_path: Path | str, *, busy_timeout_ms: int = 5000) -> E
         if raw_path != ":memory:":
             cursor.execute("PRAGMA journal_mode=WAL")
         cursor.close()
-
     return engine
 
+def _install_append_only_triggers(connection: Connection) -> None:
+    for table in ("audit_events", "local_events", "credential_versions", "template_versions", "printer_profiles"):
+        connection.exec_driver_sql(f"CREATE TRIGGER IF NOT EXISTS trg_{table}_no_update BEFORE UPDATE ON {table} BEGIN SELECT RAISE(ABORT, 'append-only table'); END")
+        connection.exec_driver_sql(f"CREATE TRIGGER IF NOT EXISTS trg_{table}_no_delete BEFORE DELETE ON {table} BEGIN SELECT RAISE(ABORT, 'append-only table'); END")
 
 def initialize_database(engine: Engine) -> None:
-    """Create the initial schema and install SQLite append-only protections.
-
-    Future schema changes must be introduced as ordered migrations; this
-    function deliberately refuses to silently downgrade a newer database.
-    """
+    """Initialize a new database or apply the supported additive V1-to-V2 migration."""
     with engine.begin() as connection:
+        has_registry = inspect(connection).has_table("schema_version")
+        current = connection.execute(text("SELECT MAX(version) FROM schema_version")).scalar_one_or_none() if has_registry else None
+        if current is not None and current > SCHEMA_VERSION:
+            raise RuntimeError(f"Database schema {current} is newer than supported schema {SCHEMA_VERSION}.")
+        if current not in (None, 1, SCHEMA_VERSION):
+            raise RuntimeError(f"No migration path exists from database schema {current}.")
         Base.metadata.create_all(connection)
-        current = connection.execute(text("SELECT MAX(version) FROM schema_version")).scalar_one_or_none()
-        if current is not None and current != SCHEMA_VERSION:
-            raise RuntimeError(
-                f"Database schema {current} requires an explicit migration to {SCHEMA_VERSION}."
-            )
-        if current is None:
-            connection.execute(
-                text("INSERT INTO schema_version(version, applied_at) VALUES (:version, :applied_at)"),
-                {"version": SCHEMA_VERSION, "applied_at": datetime.now(timezone.utc)},
-            )
-        for table in ("audit_events", "local_events"):
-            connection.exec_driver_sql(
-                f"CREATE TRIGGER IF NOT EXISTS trg_{table}_no_update "
-                f"BEFORE UPDATE ON {table} BEGIN SELECT RAISE(ABORT, 'append-only table'); END"
-            )
-            connection.exec_driver_sql(
-                f"CREATE TRIGGER IF NOT EXISTS trg_{table}_no_delete "
-                f"BEFORE DELETE ON {table} BEGIN SELECT RAISE(ABORT, 'append-only table'); END"
-            )
-
+        if current is None or current == 1:
+            connection.execute(text("INSERT INTO schema_version(version, applied_at) VALUES (:version, :applied_at)"),
+                               {"version": SCHEMA_VERSION, "applied_at": datetime.now(timezone.utc)})
+        _install_append_only_triggers(connection)
 
 def make_session_factory(engine: Engine) -> sessionmaker:
     """Return short-lived, non-expiring SQLAlchemy sessions."""
     return sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
+
+def user_has_permission(session: Any, user_id: str, permission_code: str) -> bool:
+    """Check an atomic permission through user-role-role-permission assignments."""
+    statement = (select(Permission.id).join(RolePermission, RolePermission.permission_id == Permission.id)
+                 .join(UserRole, UserRole.role_id == RolePermission.role_id)
+                 .where(UserRole.user_id == user_id, Permission.code == permission_code).limit(1))
+    return session.execute(statement).first() is not None
+
+def require_permission(session: Any, user_id: str, permission_code: str) -> None:
+    """Fail closed when the actor lacks the requested permission."""
+    if not user_has_permission(session, user_id, permission_code):
+        raise PermissionError(f"Missing required permission: {permission_code}")
