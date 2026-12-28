@@ -66,14 +66,6 @@ def issue_credential(
         select(Credential.id).where(Credential.card_number == normalized_number)
     ).first():
         raise ValueError("card_number has already been assigned")
-    if session.execute(
-        select(Credential.id).where(
-            Credential.entity_id == entity_id,
-            Credential.credential_type_id == credential_type_id,
-            Credential.state == "active",
-        )
-    ).first():
-        raise ValueError("An active credential of this type already exists for this person")
     for asset_name, digest in (asset_hashes or {}).items():
         if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest.lower()):
             raise ValueError(f"asset hash for {asset_name!r} must be a SHA-256 hex digest")
@@ -91,6 +83,14 @@ def issue_credential(
         if {"entity_id", "display_name", "credential_type_id"} & set(data_snapshot):
             raise ValueError("data_snapshot cannot override reserved identity fields")
         source_data.update(data_snapshot)
+    if session.execute(
+        select(Credential.id).where(
+            Credential.entity_id == entity_id,
+            Credential.credential_type_id == credential_type_id,
+            Credential.state == "active",
+        )
+    ).first():
+        raise ValueError("An active credential of this type already exists for this person")
 
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     credential = Credential(
