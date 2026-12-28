@@ -91,9 +91,9 @@ def initialize_database(engine: Engine) -> None:
     with engine.begin() as connection:
         Base.metadata.create_all(connection)
         current = connection.execute(text("SELECT MAX(version) FROM schema_version")).scalar_one_or_none()
-        if current is not None and current > SCHEMA_VERSION:
+        if current is not None and current != SCHEMA_VERSION:
             raise RuntimeError(
-                f"Database schema {current} is newer than supported schema {SCHEMA_VERSION}."
+                f"Database schema {current} requires an explicit migration to {SCHEMA_VERSION}."
             )
         if current is None:
             connection.execute(
