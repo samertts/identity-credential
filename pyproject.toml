@@ -1,7 +1,7 @@
 [project]
 name = "uicmp"
 version = "0.1.0"
-description = "Offline-only Universal Identity & Credential Management Platform"
+description = "Offline-first Identity & Credential Management Platform"
 requires-python = ">=3.11"
 dependencies = [
   "pydantic>=2",
@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8"]
+test = ["pytest>=8", "SQLAlchemy>=2"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
