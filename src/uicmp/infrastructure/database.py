@@ -1,4 +1,4 @@
-"""SQLite persistence foundation and V2 credential/printing schema."""
+"""SQLite persistence foundation with identity, audit, credential, and printing schema."""
 from __future__ import annotations
 from datetime import date, datetime, timezone
 from pathlib import Path
