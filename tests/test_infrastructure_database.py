@@ -52,7 +52,7 @@ def test_new_immutable_tables_reject_update_and_delete(tmp_path: Path) -> None:
         connection.execute(text("INSERT INTO template_versions(id,template_id,version_number,layout_json,certification_status) VALUES ('tv1','t1',1,'{}','draft')"))
         connection.execute(text("INSERT INTO printer_profiles(id,profile_key,version,name,printer_name,media_type,dpi,orientation,duplex,color_mode,calibration_json,status) VALUES ('pp1','pvc-main',1,'PVC Main','Zebra','pvc',300,'portrait',1,'color','{}','active')"))
         # Drafts remain editable; certification is a one-way transition to immutability.
-        connection.execute(text("UPDATE template_versions SET layout_json='{\\\"version\\\":2}' WHERE id='tv1'"))
+        connection.execute(text("UPDATE template_versions SET layout_json='draft-v2' WHERE id='tv1'"))
         connection.execute(text("UPDATE template_versions SET certification_status='certified' WHERE id='tv1'"))
         with pytest.raises(IntegrityError):
             connection.execute(text("UPDATE template_versions SET layout_json='{}' WHERE id='tv1'"))
