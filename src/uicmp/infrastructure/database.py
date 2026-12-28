@@ -179,9 +179,21 @@ def build_engine(database_path: Path | str, *, busy_timeout_ms: int = 5000) -> E
     return engine
 
 def _install_append_only_triggers(connection: Connection) -> None:
-    for table in ("audit_events", "local_events", "credential_versions", "template_versions", "printer_profiles"):
+    for table in ("audit_events", "local_events", "credential_versions", "printer_profiles"):
         connection.exec_driver_sql(f"CREATE TRIGGER IF NOT EXISTS trg_{table}_no_update BEFORE UPDATE ON {table} BEGIN SELECT RAISE(ABORT, 'append-only table'); END")
         connection.exec_driver_sql(f"CREATE TRIGGER IF NOT EXISTS trg_{table}_no_delete BEFORE DELETE ON {table} BEGIN SELECT RAISE(ABORT, 'append-only table'); END")
+    # Draft template versions remain editable. The transition away from draft is allowed;
+    # once certified/published/used, every subsequent mutation is blocked.
+    connection.exec_driver_sql("DROP TRIGGER IF EXISTS trg_template_versions_no_update")
+    connection.exec_driver_sql(
+        "CREATE TRIGGER trg_template_versions_no_update BEFORE UPDATE ON template_versions "
+        "WHEN OLD.certification_status <> 'draft' "
+        "BEGIN SELECT RAISE(ABORT, 'certified template version is immutable'); END"
+    )
+    connection.exec_driver_sql(
+        "CREATE TRIGGER IF NOT EXISTS trg_template_versions_no_delete BEFORE DELETE ON template_versions "
+        "BEGIN SELECT RAISE(ABORT, 'template versions cannot be physically deleted'); END"
+    )
 
 def initialize_database(engine: Engine) -> None:
     """Initialize a new database or apply the supported additive V1-to-V2 migration."""
