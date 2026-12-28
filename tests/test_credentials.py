@@ -118,9 +118,17 @@ def test_lifecycle_transitions_are_restricted_and_audited():
         )
         assert lost.state == "lost"
     with sessions.begin() as session:
+        replacement, _ = issue_credential(
+            session, actor_id="issuer", entity_id="person", credential_type_id="type",
+            template_version_id="template-v1", card_number="BAB-000002",
+            issue_date=date(2026, 12, 28), expiry_date=date(2028, 12, 28),
+        )
+        replacement_id = replacement.id
+    with sessions.begin() as session:
         replaced = transition_credential(
             session, actor_id="issuer", credential_id=credential_id,
             target_state="replaced", reason="Replacement issued",
+            replacement_credential_id=replacement_id,
         )
         assert replaced.state == "replaced"
     with sessions.begin() as session:
