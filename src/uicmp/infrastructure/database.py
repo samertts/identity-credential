@@ -9,7 +9,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 class Base(DeclarativeBase):
     """Base for infrastructure persistence models."""
@@ -52,6 +52,82 @@ class Entity(Base):
     entity_type: Mapped[str] = mapped_column(String(30), nullable=False)
     display_name: Mapped[str] = mapped_column(String(240), nullable=False)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    created_by: Mapped[str | None] = mapped_column(String(36))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    updated_by: Mapped[str | None] = mapped_column(String(36))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    archived_by: Mapped[str | None] = mapped_column(String(36))
+    integrity_hash: Mapped[str | None] = mapped_column(String(64))
+
+
+class PersonProfile(Base):
+    __tablename__ = "person_profiles"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id"), nullable=False, unique=True)
+    given_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    middle_name: Mapped[str | None] = mapped_column(String(100))
+    family_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    preferred_name: Mapped[str | None] = mapped_column(String(120))
+    date_of_birth: Mapped[date | None] = mapped_column(Date)
+    phone: Mapped[str | None] = mapped_column(String(40))
+    email: Mapped[str | None] = mapped_column(String(254))
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    integrity_hash: Mapped[str | None] = mapped_column(String(64))
+
+
+class Organization(Base):
+    __tablename__ = "organizations"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id"), nullable=False, unique=True)
+    code: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    legal_name: Mapped[str | None] = mapped_column(String(240))
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    integrity_hash: Mapped[str | None] = mapped_column(String(64))
+
+
+class Department(Base):
+    __tablename__ = "departments"
+    __table_args__ = (UniqueConstraint("organization_id", "code"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id"), nullable=False, unique=True)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), nullable=False)
+    parent_department_id: Mapped[str | None] = mapped_column(ForeignKey("departments.id"))
+    code: Mapped[str] = mapped_column(String(80), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    integrity_hash: Mapped[str | None] = mapped_column(String(64))
+
+
+class Membership(Base):
+    __tablename__ = "memberships"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    person_entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id"), nullable=False)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), nullable=False)
+    department_id: Mapped[str | None] = mapped_column(ForeignKey("departments.id"))
+    job_title: Mapped[str] = mapped_column(String(160), nullable=False)
+    membership_type: Mapped[str] = mapped_column(String(60), nullable=False, default="employee")
+    start_date: Mapped[date] = mapped_column(Date, nullable=False)
+    end_date: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="active")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    integrity_hash: Mapped[str | None] = mapped_column(String(64))
 
 class CredentialType(Base):
     __tablename__ = "credential_types"
@@ -214,15 +290,32 @@ def _install_append_only_triggers(connection: Connection) -> None:
     )
 
 def initialize_database(engine: Engine) -> None:
-    """Initialize a new database or apply the supported additive V1-to-V2 migration."""
+    """Initialize a new database or apply supported additive schema migrations."""
     with engine.begin() as connection:
         has_registry = inspect(connection).has_table("schema_version")
         current = connection.execute(text("SELECT MAX(version) FROM schema_version")).scalar_one_or_none() if has_registry else None
         if current is not None and current > SCHEMA_VERSION:
             raise RuntimeError(f"Database schema {current} is newer than supported schema {SCHEMA_VERSION}.")
-        if current not in (None, 1, 2, SCHEMA_VERSION):
+        if current not in (None, 1, 2, 3, SCHEMA_VERSION):
             raise RuntimeError(f"No migration path exists from database schema {current}.")
         Base.metadata.create_all(connection)
+        # V4 adds lifecycle columns to the original V3 entities table.
+        entity_columns = {column["name"] for column in inspect(connection).get_columns("entities")}
+        entity_additions = {
+            "version": "INTEGER NOT NULL DEFAULT 1",
+            "created_at": "DATETIME",
+            "created_by": "VARCHAR(36)",
+            "updated_at": "DATETIME",
+            "updated_by": "VARCHAR(36)",
+            "archived_at": "DATETIME",
+            "archived_by": "VARCHAR(36)",
+            "integrity_hash": "VARCHAR(64)",
+        }
+        for column_name, column_type in entity_additions.items():
+            if column_name not in entity_columns:
+                connection.exec_driver_sql(
+                    f"ALTER TABLE entities ADD COLUMN {column_name} {column_type}"
+                )
         if current != SCHEMA_VERSION:
             connection.execute(text("INSERT INTO schema_version(version, applied_at) VALUES (:version, :applied_at)"),
                                {"version": SCHEMA_VERSION, "applied_at": datetime.now(timezone.utc)})
