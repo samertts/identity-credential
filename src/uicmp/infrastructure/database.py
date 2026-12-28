@@ -83,7 +83,7 @@ class Credential(Base):
     entity_id: Mapped[str] = mapped_column(ForeignKey("entities.id"), nullable=False)
     credential_type_id: Mapped[str] = mapped_column(ForeignKey("credential_types.id"), nullable=False)
     state: Mapped[str] = mapped_column(String(30), nullable=False, default="draft")
-    current_version_id: Mapped[str | None] = mapped_column(String(36))
+    current_version_id: Mapped[str | None] = mapped_column(ForeignKey("credential_versions.id"))
     card_number: Mapped[str | None] = mapped_column(String(80), unique=True)
     issue_date: Mapped[date | None] = mapped_column(Date)
     expiry_date: Mapped[date | None] = mapped_column(Date)
@@ -150,6 +150,17 @@ class RolePermission(Base):
     __tablename__ = "role_permissions"
     role_id: Mapped[str] = mapped_column(ForeignKey("roles.id"), primary_key=True)
     permission_id: Mapped[str] = mapped_column(ForeignKey("permissions.id"), primary_key=True)
+
+class PrintJobItem(Base):
+    __tablename__ = "print_job_items"
+    __table_args__ = (UniqueConstraint("print_job_id", "sequence_number"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    print_job_id: Mapped[str] = mapped_column(ForeignKey("print_jobs.id"), nullable=False)
+    credential_version_id: Mapped[str] = mapped_column(ForeignKey("credential_versions.id"), nullable=False)
+    sequence_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
+    reprint_reason: Mapped[str | None] = mapped_column(Text)
+
 
 class PrintJob(Base):
     __tablename__ = "print_jobs"
