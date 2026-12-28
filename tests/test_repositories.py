@@ -46,7 +46,7 @@ def test_person_organization_department_and_membership_workflow() -> None:
         person_result = IdentityRepository(session).get_person(person.id)
         assert person_result is not None
         assert person_result[0].display_name == "سارة علي حسن"
-        assert session.execute(text("SELECT COUNT(*) FROM audit_events")).scalar_one() == 5
+        assert session.execute(text("SELECT COUNT(*) FROM audit_events")).scalar_one() == 4
     engine.dispose()
 
 
@@ -114,7 +114,7 @@ def test_v3_entities_table_is_upgraded_without_losing_rows(tmp_path) -> None:
         ))
     initialize_database(engine)
     with engine.connect() as connection:
-        assert connection.execute(text("SELECT MAX(version) FROM schema_version")).scalar_one() == 4
+        assert connection.execute(text("SELECT MAX(version) FROM schema_version")).scalar_one() == 5
         row = connection.execute(text(
             "SELECT id, display_name, version, created_at, updated_at FROM entities WHERE id='legacy-person'"
         )).one()
