@@ -9,7 +9,6 @@ from uicmp.infrastructure.database import (
     TemplateVersion, User, UserRole, build_engine, initialize_database,
     make_session_factory,
 )
-from uicmp.infrastructure.integrity import verify_credential_snapshot
 
 
 def _credential_fixture():
