@@ -316,6 +316,12 @@ def initialize_database(engine: Engine) -> None:
                 connection.exec_driver_sql(
                     f"ALTER TABLE entities ADD COLUMN {column_name} {column_type}"
                 )
+        migration_timestamp = datetime.now(timezone.utc).replace(tzinfo=None).isoformat(sep=" ")
+        connection.execute(
+            text("UPDATE entities SET created_at = COALESCE(created_at, :stamp), "
+                 "updated_at = COALESCE(updated_at, :stamp)"),
+            {"stamp": migration_timestamp},
+        )
         if current != SCHEMA_VERSION:
             connection.execute(text("INSERT INTO schema_version(version, applied_at) VALUES (:version, :applied_at)"),
                                {"version": SCHEMA_VERSION, "applied_at": datetime.now(timezone.utc)})
