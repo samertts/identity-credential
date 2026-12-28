@@ -75,6 +75,9 @@ def test_print_release_permission_is_not_role_name_based() -> None:
         require_permission(session, "u1", "printing.job.release")
         with pytest.raises(PermissionError):
             require_permission(session, "u1", "printing.job.cancel")
+        session.execute(text("UPDATE users SET status='inactive' WHERE id='u1'"))
+        with pytest.raises(PermissionError):
+            require_permission(session, "u1", "printing.job.release")
     engine.dispose()
 
 def test_audit_and_local_event_tables_are_append_only(tmp_path: Path) -> None:
