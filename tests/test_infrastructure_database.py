@@ -27,7 +27,7 @@ def test_database_initializes_wal_foreign_keys_and_schema_version(tmp_path: Path
         assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
         assert connection.exec_driver_sql("PRAGMA journal_mode").scalar_one().lower() == "wal"
         assert connection.execute(text("SELECT MAX(version) FROM schema_version")).scalar_one() == 4
-        assert {"printer_profiles", "credential_versions", "permissions", "print_job_items"} <= set(inspect(connection).get_table_names())
+        assert {"printer_profiles", "credential_versions", "permissions", "print_job_items", "person_profiles", "organizations", "departments", "memberships"} <= set(inspect(connection).get_table_names())
     engine.dispose()
 
 def test_v1_database_upgrades_additively_to_v4(tmp_path: Path) -> None:
