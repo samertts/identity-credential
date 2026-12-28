@@ -20,7 +20,7 @@ This document defines the core domain language, entities, aggregates, relationsh
 | Person Profile | Person-specific details attached to Entity | names, DOB if configured, phone, email, identifiers, custom fields |
 | Organization | Organization identity and hierarchy root | name, code, registration fields, status |
 | Department | Department or sub-unit | organization, parent department, name, code |
-| Membership | Historical relationship between person and organization/department | person, org, dept, title, start/end, status |
+| Membership | Historical relationship between person and organization/department | person, org, dept, institution-scoped employee number, official title, start/end, status |
 | Credential Type | Configurable class of credential | name, validity policy, required fields, approval policy |
 | Credential | Issuable credential aggregate | entity, type, lifecycle state, current version, expiry |
 | Credential Version | Immutable generated/printed credential revision | card number, template version, generated assets, issue/expiry dates |
