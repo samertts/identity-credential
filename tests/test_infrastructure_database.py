@@ -1,18 +1,13 @@
+from datetime import datetime, timezone
 from pathlib import Path
-
 import pytest
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
-
 from uicmp.infrastructure.database import (
-    AuditEvent,
-    LocalEvent,
-    build_engine,
-    initialize_database,
-    make_session_factory,
+    AuditEvent, LocalEvent, Permission, Role, RolePermission, User, UserRole,
+    build_engine, initialize_database, make_session_factory, require_permission,
 )
 from uicmp.infrastructure.paths import resolve_app_paths
-
 
 def test_paths_use_windows_local_app_data_without_creating_it(tmp_path: Path) -> None:
     paths = resolve_app_paths(env={"LOCALAPPDATA": str(tmp_path / "local")})
@@ -21,11 +16,9 @@ def test_paths_use_windows_local_app_data_without_creating_it(tmp_path: Path) ->
     paths.ensure_directories()
     assert paths.database.parent.is_dir()
 
-
 def test_paths_allow_explicit_local_override(tmp_path: Path) -> None:
     paths = resolve_app_paths(env={"UICMP_DATA_DIR": str(tmp_path / "appdata")})
     assert paths.root == (tmp_path / "appdata").resolve()
-
 
 def test_database_initializes_wal_foreign_keys_and_schema_version(tmp_path: Path) -> None:
     engine = build_engine(tmp_path / "data.sqlite3")
@@ -33,31 +26,66 @@ def test_database_initializes_wal_foreign_keys_and_schema_version(tmp_path: Path
     with engine.connect() as connection:
         assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
         assert connection.exec_driver_sql("PRAGMA journal_mode").scalar_one().lower() == "wal"
-        assert connection.execute(text("SELECT MAX(version) FROM schema_version")).scalar_one() == 1
+        assert connection.execute(text("SELECT MAX(version) FROM schema_version")).scalar_one() == 2
+        assert {"printer_profiles", "credential_versions", "permissions"} <= set(inspect(connection).get_table_names())
     engine.dispose()
 
+def test_v1_database_upgrades_additively_to_v2(tmp_path: Path) -> None:
+    engine = build_engine(tmp_path / "legacy.sqlite3")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at DATETIME NOT NULL)"))
+        connection.execute(text("INSERT INTO schema_version(version, applied_at) VALUES (1, '2026-12-28T00:00:00+00:00')"))
+        connection.execute(text("CREATE TABLE legacy_marker (id TEXT PRIMARY KEY)"))
+        connection.execute(text("INSERT INTO legacy_marker(id) VALUES ('preserve-me')"))
+    initialize_database(engine)
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT MAX(version) FROM schema_version")).scalar_one() == 2
+        assert connection.execute(text("SELECT id FROM legacy_marker")).scalar_one() == "preserve-me"
+        assert inspect(connection).has_table("printer_profiles")
+    engine.dispose()
+
+def test_new_immutable_tables_reject_update_and_delete(tmp_path: Path) -> None:
+    engine = build_engine(tmp_path / "immutable.sqlite3")
+    initialize_database(engine)
+    with engine.begin() as connection:
+        connection.execute(text("INSERT INTO templates(id,name,category,status) VALUES ('t1','Base','staff','draft')"))
+        connection.execute(text("INSERT INTO template_versions(id,template_id,version_number,layout_json,certification_status) VALUES ('tv1','t1',1,'{}','draft')"))
+        connection.execute(text("INSERT INTO printer_profiles(id,profile_key,version,name,printer_name,media_type,dpi,orientation,duplex,color_mode,calibration_json,status) VALUES ('pp1','pvc-main',1,'PVC Main','Zebra','pvc',300,'portrait',1,'color','{}','active')"))
+        with pytest.raises(IntegrityError):
+            connection.execute(text("UPDATE printer_profiles SET dpi=600 WHERE id='pp1'"))
+        with pytest.raises(IntegrityError):
+            connection.execute(text("DELETE FROM template_versions WHERE id='tv1'"))
+    engine.dispose()
+
+def test_print_release_permission_is_not_role_name_based() -> None:
+    engine = build_engine(":memory:")
+    initialize_database(engine)
+    sessions = make_session_factory(engine)
+    with sessions.begin() as session:
+        session.add_all([User(id="u1", username="operator"), Role(id="r1", code="custom-role", name="Custom Print Desk"),
+                         Permission(id="p1", code="printing.job.release", description="Release print jobs")])
+        session.flush()
+        session.add_all([UserRole(user_id="u1", role_id="r1"), RolePermission(role_id="r1", permission_id="p1")])
+    with sessions() as session:
+        require_permission(session, "u1", "printing.job.release")
+        with pytest.raises(PermissionError):
+            require_permission(session, "u1", "printing.job.cancel")
+    engine.dispose()
 
 def test_audit_and_local_event_tables_are_append_only(tmp_path: Path) -> None:
     engine = build_engine(tmp_path / "append-only.sqlite3")
     initialize_database(engine)
     sessions = make_session_factory(engine)
+    now = datetime.now(timezone.utc)
     with sessions.begin() as session:
-        session.add(AuditEvent(
-            occurred_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc),
-            actor_id="actor-1", event_type="test", payload_json="{}", event_hash="hash-1",
-        ))
-        session.add(LocalEvent(
-            occurred_at=__import__("datetime").datetime.now(__import__("datetime").timezone.utc),
-            aggregate_type="credential", aggregate_id="credential-1", event_type="created",
-            payload_json="{}", idempotency_key="test-event-1",
-        ))
+        session.add(AuditEvent(occurred_at=now, actor_id="actor-1", event_type="test", payload_json="{}", event_hash="hash-1"))
+        session.add(LocalEvent(occurred_at=now, aggregate_type="credential", aggregate_id="credential-1", event_type="created", payload_json="{}", idempotency_key="test-event-1"))
     with engine.begin() as connection:
         with pytest.raises(IntegrityError):
             connection.execute(text("UPDATE audit_events SET event_type='tampered'"))
         with pytest.raises(IntegrityError):
             connection.execute(text("DELETE FROM local_events"))
     engine.dispose()
-
 
 def test_busy_timeout_is_bounded() -> None:
     with pytest.raises(ValueError):
