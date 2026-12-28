@@ -5,7 +5,7 @@ import json
 from datetime import date, datetime, timezone
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .database import (
