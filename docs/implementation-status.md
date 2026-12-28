@@ -13,6 +13,7 @@ Status: implementation in progress; not production-ready.
 - Canonical JSON hashing and tamper verification for credential snapshots.
 - Serialized append-only audit-chain writer with predecessor hashes and chain verification.
 - Permission-gated print-job release with mandatory reason and an audit event.
+- Print-job item records with per-card sequence and status, linked to immutable credential versions.
 - Draft template versions remain editable; certification is a one-way transition to immutable state.
 - RBAC persistence with atomic permissions and a fail-closed printing.job.release permission check.
 - Append-only triggers for audit/events and immutable template, credential, and printer profile versions.
