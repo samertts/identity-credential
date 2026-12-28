@@ -30,7 +30,7 @@ def test_database_initializes_wal_foreign_keys_and_schema_version(tmp_path: Path
         assert {"printer_profiles", "credential_versions", "permissions"} <= set(inspect(connection).get_table_names())
     engine.dispose()
 
-def test_v1_database_upgrades_additively_to_v2(tmp_path: Path) -> None:
+def test_v1_database_upgrades_additively_to_v3(tmp_path: Path) -> None:
     engine = build_engine(tmp_path / "legacy.sqlite3")
     with engine.begin() as connection:
         connection.execute(text("CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at DATETIME NOT NULL)"))
@@ -39,7 +39,7 @@ def test_v1_database_upgrades_additively_to_v2(tmp_path: Path) -> None:
         connection.execute(text("INSERT INTO legacy_marker(id) VALUES ('preserve-me')"))
     initialize_database(engine)
     with engine.connect() as connection:
-        assert connection.execute(text("SELECT MAX(version) FROM schema_version")).scalar_one() == 2
+        assert connection.execute(text("SELECT MAX(version) FROM schema_version")).scalar_one() == 3
         assert connection.execute(text("SELECT id FROM legacy_marker")).scalar_one() == "preserve-me"
         assert inspect(connection).has_table("printer_profiles")
     engine.dispose()
