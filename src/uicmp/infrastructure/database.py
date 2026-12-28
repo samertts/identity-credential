@@ -9,7 +9,7 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 class Base(DeclarativeBase):
     """Base for infrastructure persistence models."""
@@ -18,6 +18,13 @@ class SchemaVersion(Base):
     __tablename__ = "schema_version"
     version: Mapped[int] = mapped_column(Integer, primary_key=True)
     applied_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+class AuditChainState(Base):
+    __tablename__ = "audit_chain_state"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_hash: Mapped[str | None] = mapped_column(String(64))
+
 
 class AuditEvent(Base):
     __tablename__ = "audit_events"
@@ -202,12 +209,15 @@ def initialize_database(engine: Engine) -> None:
         current = connection.execute(text("SELECT MAX(version) FROM schema_version")).scalar_one_or_none() if has_registry else None
         if current is not None and current > SCHEMA_VERSION:
             raise RuntimeError(f"Database schema {current} is newer than supported schema {SCHEMA_VERSION}.")
-        if current not in (None, 1, SCHEMA_VERSION):
+        if current not in (None, 1, 2, SCHEMA_VERSION):
             raise RuntimeError(f"No migration path exists from database schema {current}.")
         Base.metadata.create_all(connection)
-        if current is None or current == 1:
+        if current != SCHEMA_VERSION:
             connection.execute(text("INSERT INTO schema_version(version, applied_at) VALUES (:version, :applied_at)"),
                                {"version": SCHEMA_VERSION, "applied_at": datetime.now(timezone.utc)})
+        connection.execute(
+            text("INSERT OR IGNORE INTO audit_chain_state(id, sequence, last_hash) VALUES (1, 0, NULL)")
+        )
         _install_append_only_triggers(connection)
 
 def make_session_factory(engine: Engine) -> sessionmaker:
@@ -225,3 +235,78 @@ def require_permission(session: Any, user_id: str, permission_code: str) -> None
     """Fail closed when the actor lacks the requested permission."""
     if not user_has_permission(session, user_id, permission_code):
         raise PermissionError(f"Missing required permission: {permission_code}")
+
+
+def append_audit_event(
+    session: Any,
+    *,
+    actor_id: str,
+    event_type: str,
+    payload: dict[str, Any],
+) -> AuditEvent:
+    """Append a hash-linked audit event; serialize writers through the singleton state row."""
+    import json
+    from .integrity import audit_event_hash, canonical_json
+
+    # This write obtains SQLite's writer reservation before reading the previous hash.
+    updated = session.execute(
+        text("UPDATE audit_chain_state SET sequence = sequence + 1 WHERE id = 1")
+    )
+    if updated.rowcount != 1:
+        raise RuntimeError("Audit chain state is missing; initialize the database first.")
+    state = session.execute(
+        select(AuditChainState).where(AuditChainState.id == 1).with_for_update()
+    ).scalar_one()
+    event_id = str(uuid4())
+    occurred_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    payload_json = canonical_json(payload)
+    digest = audit_event_hash(
+        previous_hash=state.last_hash,
+        event_id=event_id,
+        occurred_at=occurred_at,
+        actor_id=actor_id,
+        event_type=event_type,
+        payload_json=payload_json,
+    )
+    record = AuditEvent(
+        id=event_id,
+        occurred_at=occurred_at,
+        actor_id=actor_id,
+        event_type=event_type,
+        payload_json=payload_json,
+        previous_hash=state.last_hash,
+        event_hash=digest,
+    )
+    session.add(record)
+    session.flush()
+    state.last_hash = digest
+    return record
+
+
+def release_print_job(session: Any, *, actor_id: str, job_id: str, reason: str) -> PrintJob:
+    """Release a pending/held print job only with permission and an audit event."""
+    require_permission(session, actor_id, "printing.job.release")
+    normalized_reason = reason.strip()
+    if not normalized_reason:
+        raise ValueError("A release reason is required.")
+    job = session.execute(
+        select(PrintJob).where(PrintJob.id == job_id).with_for_update()
+    ).scalar_one_or_none()
+    if job is None:
+        raise LookupError("Print job not found.")
+    if job.status not in {"pending", "held"}:
+        raise ValueError(f"Print job cannot be released from state: {job.status}")
+    old_status = job.status
+    job.status = "ready"
+    append_audit_event(
+        session,
+        actor_id=actor_id,
+        event_type="printing.job.released",
+        payload={
+            "job_id": job.id,
+            "from_status": old_status,
+            "to_status": "ready",
+            "reason": normalized_reason,
+        },
+    )
+    return job
