@@ -165,7 +165,10 @@ class OrganizationRepository:
             id=entity_id, entity_type="department", display_name=normalized_name,
             status="active", created_by=actor_id, updated_by=actor_id,
         )
-        self._session.add_all([entity, department])
+        # Flush the referenced entity first; SQLite enforces the FK immediately.
+        self._session.add(entity)
+        self._session.flush()
+        self._session.add(department)
         self._session.flush()
         append_audit_event(
             self._session, actor_id=actor_id, event_type="organization.department.created",
