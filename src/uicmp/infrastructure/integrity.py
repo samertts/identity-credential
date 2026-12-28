@@ -111,7 +111,7 @@ def verify_audit_chain(events: Iterable[Mapping[str, Any]]) -> bool:
         except (KeyError, TypeError, ValueError):
             return False
         supplied = item.get("event_hash")
-        if not isinstance(supplied, str) or not hashlib.compare_digest(supplied, expected):
+        if not isinstance(supplied, str) or not hmac.compare_digest(supplied, expected):
             return False
         previous_hash = supplied
     return True
