@@ -161,7 +161,7 @@ def transition_credential(
     normalized_reason = reason.strip()
     if not normalized_reason:
         raise ValueError("A lifecycle reason is required")
-    if target_state not in {"lost", "damaged", "revoked", "expired", "replaced"}:
+    if target_state not in {"active", "lost", "damaged", "revoked", "expired", "replaced"}:
         raise ValueError("Unsupported target credential state")
     require_permission(session, actor_id, "credential.lifecycle.manage")
     credential = session.execute(
