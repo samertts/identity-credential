@@ -46,7 +46,7 @@ def test_person_organization_department_and_membership_workflow() -> None:
         person_result = IdentityRepository(session).get_person(person.id)
         assert person_result is not None
         assert person_result[0].display_name == "سارة علي حسن"
-        assert session.execute(text("SELECT COUNT(*) FROM audit_events")).scalar_one() == 4
+        assert session.execute(text("SELECT COUNT(*) FROM audit_events")).scalar_one() == 5
     engine.dispose()
 
 
