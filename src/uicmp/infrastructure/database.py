@@ -228,7 +228,9 @@ def user_has_permission(session: Any, user_id: str, permission_code: str) -> boo
     """Check an atomic permission through user-role-role-permission assignments."""
     statement = (select(Permission.id).join(RolePermission, RolePermission.permission_id == Permission.id)
                  .join(UserRole, UserRole.role_id == RolePermission.role_id)
-                 .where(UserRole.user_id == user_id, Permission.code == permission_code).limit(1))
+                 .join(User, User.id == UserRole.user_id)
+                 .where(UserRole.user_id == user_id, User.status == "active",
+                        Permission.code == permission_code).limit(1))
     return session.execute(statement).first() is not None
 
 def require_permission(session: Any, user_id: str, permission_code: str) -> None:
