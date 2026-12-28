@@ -21,7 +21,7 @@ class AppPaths:
 
     def ensure_directories(self) -> None:
         """Create required local directories without touching existing data."""
-        for path in (self.root, self.backups, self.exports, self.logs, self.assets):
+        for path in (self.root, self.database.parent, self.backups, self.exports, self.logs, self.assets):
             path.mkdir(parents=True, exist_ok=True)
 
 
