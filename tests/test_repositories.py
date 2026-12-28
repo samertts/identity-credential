@@ -162,3 +162,37 @@ def test_employee_number_is_required_and_unique_within_organization() -> None:
                 employee_number="bab-100", start_date=date(2026, 1, 1),
             )
     engine.dispose()
+
+
+def test_v4_memberships_upgrade_to_v5_without_losing_employee_records(tmp_path) -> None:
+    engine = build_engine(tmp_path / "v4.sqlite3")
+    with engine.begin() as connection:
+        connection.execute(text(
+            "CREATE TABLE schema_version (version INTEGER PRIMARY KEY, applied_at DATETIME NOT NULL)"
+        ))
+        connection.execute(text(
+            "INSERT INTO schema_version(version, applied_at) VALUES (4, '2026-12-28T00:00:00')"
+        ))
+        connection.execute(text(
+            "CREATE TABLE memberships (id VARCHAR(36) PRIMARY KEY, person_entity_id VARCHAR(36) NOT NULL, "
+            "organization_id VARCHAR(36) NOT NULL, department_id VARCHAR(36), job_title VARCHAR(160) NOT NULL, "
+            "membership_type VARCHAR(60) NOT NULL, start_date DATE NOT NULL, end_date DATE, status VARCHAR(30) NOT NULL, "
+            "version INTEGER NOT NULL, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL, "
+            "archived_at DATETIME, integrity_hash VARCHAR(64))"
+        ))
+        connection.execute(text(
+            "INSERT INTO memberships(id,person_entity_id,organization_id,job_title,membership_type,start_date,status,"
+            "version,created_at,updated_at) VALUES('legacy-membership','p1','o1','Technician','employee',"
+            "'2026-01-01','active',1,'2026-01-01','2026-01-01')"
+        ))
+    initialize_database(engine)
+    with engine.connect() as connection:
+        assert connection.execute(text("SELECT MAX(version) FROM schema_version")).scalar_one() == 5
+        row = connection.execute(text(
+            "SELECT id,employee_number FROM memberships WHERE id='legacy-membership'"
+        )).one()
+        assert row.id == "legacy-membership"
+        assert row.employee_number is None
+        indexes = {item["name"] for item in __import__("sqlalchemy").inspect(connection).get_indexes("memberships")}
+        assert "uq_membership_org_employee_number" in indexes
+    engine.dispose()
