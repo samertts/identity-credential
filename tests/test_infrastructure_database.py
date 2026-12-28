@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 from uicmp.infrastructure.database import (
-    AuditEvent, LocalEvent, Permission, Role, RolePermission, User, UserRole,
+    AuditEvent, LocalEvent, Permission, Role, RolePermission, User, UserRole, PrinterProfile, PrintJob, append_audit_event, release_print_job,
     build_engine, initialize_database, make_session_factory, require_permission,
 )
 from uicmp.infrastructure.paths import resolve_app_paths
@@ -26,7 +26,7 @@ def test_database_initializes_wal_foreign_keys_and_schema_version(tmp_path: Path
     with engine.connect() as connection:
         assert connection.exec_driver_sql("PRAGMA foreign_keys").scalar_one() == 1
         assert connection.exec_driver_sql("PRAGMA journal_mode").scalar_one().lower() == "wal"
-        assert connection.execute(text("SELECT MAX(version) FROM schema_version")).scalar_one() == 2
+        assert connection.execute(text("SELECT MAX(version) FROM schema_version")).scalar_one() == 3
         assert {"printer_profiles", "credential_versions", "permissions"} <= set(inspect(connection).get_table_names())
     engine.dispose()
 
@@ -95,3 +95,60 @@ def test_audit_and_local_event_tables_are_append_only(tmp_path: Path) -> None:
 def test_busy_timeout_is_bounded() -> None:
     with pytest.raises(ValueError):
         build_engine(":memory:", busy_timeout_ms=50)
+
+
+def test_append_audit_event_builds_a_verifiable_hash_chain() -> None:
+    from uicmp.infrastructure.integrity import verify_audit_chain
+
+    engine = build_engine(":memory:")
+    initialize_database(engine)
+    sessions = make_session_factory(engine)
+    with sessions.begin() as session:
+        first = append_audit_event(session, actor_id="u1", event_type="test.created", payload={"record": "a"})
+        second = append_audit_event(session, actor_id="u1", event_type="test.updated", payload={"record": "a"})
+        assert second.previous_hash == first.event_hash
+    with sessions() as session:
+        rows = session.execute(
+            text("SELECT id, occurred_at, actor_id, event_type, payload_json, previous_hash, event_hash FROM audit_events ORDER BY occurred_at, id")
+        ).mappings().all()
+        assert verify_audit_chain(rows)
+        tampered = [dict(row) for row in rows]
+        tampered[1]["payload_json"] = '{"record":"tampered"}'
+        assert not verify_audit_chain(tampered)
+    engine.dispose()
+
+
+def test_print_job_release_requires_permission_and_records_audit() -> None:
+    engine = build_engine(":memory:")
+    initialize_database(engine)
+    sessions = make_session_factory(engine)
+    with sessions.begin() as session:
+        session.add_all([
+            User(id="printer-user", username="printer"),
+            Role(id="role-1", code="custom", name="Custom"),
+            Permission(id="perm-1", code="printing.job.release", description="Release"),
+            PrinterProfile(
+                id="profile-1", profile_key="pvc", version=1, name="PVC",
+                printer_name="Card Printer", media_type="pvc", dpi=300,
+                orientation="portrait", duplex=True, color_mode="color",
+                calibration_json="{}", status="active",
+            ),
+        ])
+        session.flush()
+        session.add_all([
+            UserRole(user_id="printer-user", role_id="role-1"),
+            RolePermission(role_id="role-1", permission_id="perm-1"),
+            PrintJob(
+                id="job-1", credential_version_id=None, printer_profile_id="profile-1",
+                job_type="single", status="pending", requested_by="printer-user",
+            ),
+        ])
+    with sessions.begin() as session:
+        with pytest.raises(PermissionError):
+            release_print_job(session, actor_id="unprivileged", job_id="job-1", reason="test")
+    with sessions.begin() as session:
+        job = release_print_job(session, actor_id="printer-user", job_id="job-1", reason="Approved batch")
+        assert job.status == "ready"
+    with sessions() as session:
+        assert session.execute(text("SELECT COUNT(*) FROM audit_events WHERE event_type='printing.job.released'")).scalar_one() == 1
+    engine.dispose()
