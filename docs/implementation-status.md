@@ -7,7 +7,7 @@ Status: implementation in progress; not production-ready.
 ### Delivered in this branch
 - Deterministic user-scoped local paths with an explicit deployment override.
 - SQLite engine configured for foreign-key enforcement, WAL journaling, bounded busy timeout, and FULL synchronous durability.
-- Schema V4 with additive V1/V2/V3-to-V4 migration support and preservation/backfill of legacy entity rows.
+- Schema V5 with additive V1/V2/V3-to-V4 migration support and preservation/backfill of legacy entity rows.
 - Versioned printer profiles with immutable rows and print-job foreign-key support.
 - Immutable credential-version snapshots containing card number, issue/expiry dates, source data, template version, asset hashes, rendering metadata, and a generated SHA-256 snapshot hash.
 - Canonical JSON hashing and tamper verification for credential snapshots.
