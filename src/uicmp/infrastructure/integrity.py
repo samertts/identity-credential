@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime
@@ -12,7 +13,7 @@ def canonical_json(value: Any) -> str:
     """Serialize JSON deterministically; reject NaN/Infinity and unsupported objects."""
     def normalize(item: Any) -> Any:
         if isinstance(item, datetime):
-            return item.astimezone().isoformat() if item.tzinfo else item.isoformat()
+            return item.isoformat()
         if isinstance(item, date):
             return item.isoformat()
         if isinstance(item, Mapping):
@@ -64,7 +65,7 @@ def verify_credential_snapshot(snapshot: Mapping[str, Any]) -> bool:
         expected = sha256_hex(canonical_json(payload))
     except (TypeError, ValueError):
         return False
-    return hashlib.compare_digest(supplied, expected)
+    return hmac.compare_digest(supplied, expected)
 
 
 def audit_event_hash(
