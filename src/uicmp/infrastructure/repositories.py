@@ -191,6 +191,7 @@ class MembershipRepository:
         organization_id: str,
         job_title: str,
         start_date: date,
+        employee_number: str | None = None,
         department_id: str | None = None,
         end_date: date | None = None,
         membership_type: str = "employee",
@@ -210,10 +211,21 @@ class MembershipRepository:
         title = job_title.strip()
         if not title:
             raise ValueError("job_title is required")
+        normalized_employee_number = employee_number.strip().upper() if employee_number else None
+        if membership_type == "employee" and not normalized_employee_number:
+            raise ValueError("employee_number is required for employee memberships")
+        if normalized_employee_number and self._session.execute(
+            select(Membership.id).where(
+                Membership.organization_id == organization_id,
+                Membership.employee_number == normalized_employee_number,
+            )
+        ).first():
+            raise ValueError("employee_number is already assigned within this organization")
         membership = Membership(
             id=str(uuid4()), person_entity_id=person_entity_id,
             organization_id=organization_id, department_id=department_id,
-            job_title=title, membership_type=membership_type,
+            job_title=title, employee_number=normalized_employee_number,
+            membership_type=membership_type,
             start_date=start_date, end_date=end_date, status="active",
         )
         self._session.add(membership)
@@ -226,6 +238,7 @@ class MembershipRepository:
                 "organization_id": organization_id,
                 "department_id": department_id,
                 "job_title": title,
+                "employee_number": normalized_employee_number,
             },
         )
         return membership
