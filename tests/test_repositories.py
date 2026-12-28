@@ -38,7 +38,7 @@ def test_person_organization_department_and_membership_workflow() -> None:
         membership = memberships.create_membership(
             actor_id="admin-1", person_entity_id=person.id,
             organization_id=org.id, department_id=department.id,
-            job_title="تقني مختبر", start_date=date(2026, 1, 1),
+            job_title="تقني مختبر", employee_number="BAB-001", start_date=date(2026, 1, 1),
         )
         assert profile.entity_id == person.id
         assert membership.department_id == department.id
@@ -123,4 +123,42 @@ def test_v3_entities_table_is_upgraded_without_losing_rows(tmp_path) -> None:
         assert row.version == 1
         assert row.created_at is not None
         assert row.updated_at is not None
+    engine.dispose()
+
+
+def test_employee_number_is_required_and_unique_within_organization() -> None:
+    engine = build_engine(":memory:")
+    initialize_database(engine)
+    sessions = make_session_factory(engine)
+    with SqlAlchemyUnitOfWork(sessions) as uow:
+        assert uow.session is not None
+        identity = IdentityRepository(uow.session)
+        organizations = OrganizationRepository(uow.session)
+        memberships = MembershipRepository(uow.session)
+        first_person, _ = identity.create_person(
+            actor_id="a1", given_name="First", family_name="Person"
+        )
+        second_person, _ = identity.create_person(
+            actor_id="a1", given_name="Second", family_name="Person"
+        )
+        org = organizations.create_organization(
+            actor_id="a1", code="BAB-STAFF", name="Babylon Health"
+        )
+        with pytest.raises(ValueError, match="employee_number is required"):
+            memberships.create_membership(
+                actor_id="a1", person_entity_id=first_person.id,
+                organization_id=org.id, job_title="Technician",
+                start_date=date(2026, 1, 1),
+            )
+        memberships.create_membership(
+            actor_id="a1", person_entity_id=first_person.id,
+            organization_id=org.id, job_title="Technician",
+            employee_number="BAB-100", start_date=date(2026, 1, 1),
+        )
+        with pytest.raises(ValueError, match="already assigned"):
+            memberships.create_membership(
+                actor_id="a1", person_entity_id=second_person.id,
+                organization_id=org.id, job_title="Technician",
+                employee_number="bab-100", start_date=date(2026, 1, 1),
+            )
     engine.dispose()
